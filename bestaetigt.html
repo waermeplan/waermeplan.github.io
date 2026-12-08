@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<title>E-Mail bestätigt – WärmePlan</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+</head>
+<body><main>
+<header class="brand"><a href="./"><img src="icon.png" alt=""></a><div><a href="./"><div class="name">WärmePlan</div></a><div class="sub">Wärme, Wasser, Luft, Solar Plan</div></div></header>
+<div class="card" id="signup">
+<div class="ok">✓</div>
+<h1>E-Mail bestätigt</h1>
+<p>Dein Konto ist bereit. Öffne WärmePlan auf deinem iPhone oder iPad und melde dich mit E-Mail und Passwort an.</p>
+<p class="ios" hidden><a class="button" id="open-signup" href="waermeplan://auth-callback">In der App öffnen</a></p>
+</div>
+<div class="card" id="recovery" hidden>
+<h1>Neues Passwort festlegen</h1>
+<p class="ios" hidden>Tippe auf den Knopf, um in der App ein neues Passwort festzulegen.</p>
+<p class="ios" hidden><a class="button" id="open-recovery" href="waermeplan://auth-callback">In der App ein neues Passwort festlegen</a></p>
+<p class="desktop">Bitte öffne den Link aus der E-Mail auf dem iPhone oder iPad, auf dem du „Passwort vergessen?“ angetippt hast. Dort legst du in der App ein neues Passwort fest.</p>
+</div>
+<div class="card" id="error" hidden>
+<h1>Der Link ist abgelaufen</h1>
+<p>Dieser Link wurde schon benutzt oder ist nicht mehr gültig. Melde dich einfach in der App mit E-Mail und Passwort an. Falls das nicht klappt, tippe dort auf „Passwort vergessen?“.</p>
+</div>
+<nav class="footer"><a href="./">Start</a><a href="support.html">Hilfe und Kontakt</a><a href="datenschutz.html">Datenschutz</a><a href="impressum.html">Impressum</a></nav>
+</main>
+<script>
+// Supabase leitet nach dem Klick auf den Mail-Link hierher weiter (Parameter in ?… oder #…).
+// Auf dem iPhone/iPad reicht der Knopf alle Parameter an die App weiter (waermeplan://auth-callback).
+(function () {
+  var query = new URLSearchParams(location.search);
+  var hash = new URLSearchParams(location.hash.replace(/^#/, ""));
+  function get(k) { return query.get(k) || hash.get(k); }
+  var isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  var target = "waermeplan://auth-callback" + location.search + location.hash;
+  function show(id) {
+    ["signup", "recovery", "error"].forEach(function (x) { document.getElementById(x).hidden = x !== id; });
+  }
+  if (get("error") || get("error_code")) { show("error"); return; }
+  show(get("type") === "recovery" ? "recovery" : "signup");
+  if (isApple) {
+    document.querySelectorAll(".ios").forEach(function (e) { e.hidden = false; });
+    document.querySelectorAll(".desktop").forEach(function (e) { e.hidden = true; });
+    document.getElementById("open-signup").href = target;
+    document.getElementById("open-recovery").href = target;
+  }
+})();
+</script>
+</body></html>

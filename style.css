@@ -1,0 +1,35 @@
+:root {
+  --navy: #0B1020; --navy-soft: #151C32; --indigo: #4F46E5; --cyan: #06B6D4;
+  --text: #E8EAF6; --muted: #A5ABC8; --card: rgba(255,255,255,0.06); --stroke: rgba(255,255,255,0.10);
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; color: var(--text);
+  font: 17px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: radial-gradient(1200px 600px at 10% -10%, rgba(79,70,229,0.35), transparent 60%),
+              radial-gradient(900px 500px at 110% 10%, rgba(6,182,212,0.22), transparent 60%),
+              linear-gradient(180deg, #060914, var(--navy) 40%, #1A1747);
+  background-attachment: fixed;
+}
+main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+header.brand { display: flex; align-items: center; gap: 14px; margin-bottom: 28px; }
+header.brand img { width: 56px; height: 56px; border-radius: 13px; box-shadow: 0 6px 20px rgba(0,0,0,0.35); }
+header.brand a { color: inherit; text-decoration: none; }
+header.brand .name { font-weight: 700; font-size: 20px; }
+header.brand .sub { color: var(--muted); font-size: 14px; }
+h1 { font-size: 30px; line-height: 1.2; margin: 0 0 12px; }
+h2 { font-size: 21px; margin: 32px 0 8px; }
+h3 { font-size: 17px; margin: 20px 0 4px; }
+p, li { color: var(--text); }
+.muted { color: var(--muted); }
+a { color: #7DD3FC; }
+.card { background: var(--card); border: 1px solid var(--stroke); border-radius: 20px; padding: 22px; margin: 18px 0; }
+.button {
+  display: inline-block; padding: 14px 22px; border-radius: 14px; color: #fff; font-weight: 600; text-decoration: none;
+  background: linear-gradient(135deg, var(--indigo), #3B82F6, var(--cyan));
+}
+.ok { font-size: 44px; line-height: 1; }
+nav.footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--stroke); font-size: 14px; color: var(--muted); }
+nav.footer a { color: var(--muted); margin-right: 16px; }
+.todo { background: #FACC15; color: #111; padding: 0 4px; border-radius: 4px; }
