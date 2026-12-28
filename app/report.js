@@ -11,7 +11,7 @@ function sigSVG(sig) {
   return `<svg viewBox="0 0 600 200">${sig.strokes.map((st) => `<polyline points="${(st.length === 1 ? [st[0], [st[0][0] + 1, st[0][1]]] : st).map((p) => p.join(",")).join(" ")}" fill="none" stroke="#0f172a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`).join("")}</svg>`;
 }
 
-export function renderReport(w, { plant, entry: e, profile, logoURL }) {
+export function renderReport(w, { plant, entry: e, profile, logoURL, showPrices = true }) {
   const p = e.protocol;
   const cat = L.CATEGORIES[plant.category];
   let body = "";
@@ -41,8 +41,14 @@ export function renderReport(w, { plant, entry: e, profile, logoURL }) {
   }
   if (L.showsPartFields(e.type) && e.part) body += `<h3>Ersatzteil</h3>` + grid([["Teil", e.part], ["Teilenummer", e.part_number || "–"], ["Teilehersteller", e.part_manufacturer || "–"]]);
   body += `<h3>Zeit, Anfahrt und Material</h3>` + grid([["Arbeitszeit", `${L.num(e.work_hours)} Stunden`], ["Anfahrt", `${L.num(e.travel_km)} km`]]);
-  const rows = (e.materials || []).map((m) => [m.name, `${L.num(m.quantity)} ${m.unit}`, L.euro(m.price), L.euro((Number(m.quantity) || 0) * (Number(m.price) || 0))]);
-  body += table(["Material", "Menge", "Einzelpreis", "Gesamt"], rows.length ? rows : [["Kein Material erfasst", "", "", ""]], { num: [1, 2, 3], foot: ["Materialsumme", "", "", L.euro(L.materialTotal(e))] });
+  // Monteure bekommen den Bericht ohne Preise; ohne eingetragene Preise entfallen die Spalten ebenfalls.
+  if (!showPrices || !L.hasPrices(e)) {
+    const rows = (e.materials || []).map((m) => [m.name, `${L.num(m.quantity)} ${m.unit}`]);
+    body += table(["Material", "Menge"], rows.length ? rows : [["Kein Material erfasst", ""]], { num: [1] });
+  } else {
+  const rows = e.materials.map((m) => [m.name, `${L.num(m.quantity)} ${m.unit}`, L.euro(m.price), L.euro((Number(m.quantity) || 0) * (Number(m.price) || 0))]);
+  body += table(["Material", "Menge", "Einzelpreis", "Gesamt"], rows, { num: [1, 2, 3], foot: ["Materialsumme", "", "", L.euro(L.materialTotal(e))] });
+  }
   const sigs = p?.signatures || {};
   body += `<div class="sigs">${[["contractor", "Fachfirma / Monteur"], ["customer", "Kunde"]].map(([role, label]) => {
     const s = sigs[role];

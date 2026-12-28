@@ -2,6 +2,7 @@
 import { html, render, useState, useEffect, useRef, useReducer } from "./preact-htm.js";
 import * as L from "./logic.js";
 import { state, subscribe } from "./data.js";
+import { brandHex, readable, css } from "./manufacturers.js";
 
 export { html, render, useState, useEffect, useRef };
 
@@ -46,6 +47,7 @@ const P = {
   back: "M15 6l-6 6 6 6",
   car: "M5 11l2-5h10l2 5 M3 11h18v6H3z M7 17v2 M17 17v2 M7 14h.01 M17 14h.01",
   shield: "M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z M8.5 12l2.5 2.5 4.5-4.5",
+  phone: "M5 3h4l2 5-3 2a12 12 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 3 5a2 2 0 0 1 2-2z",
   bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 21h4",
   signature: "M3 17c3-6 5-9 6-8s-3 8-1 8 4-6 5-5-1 4 1 4 3-2 4-2 M3 21h18",
   message: "M4 4h16v12H8l-4 4z M8 9h8 M8 12h5",
@@ -69,6 +71,12 @@ export function StatusBadge({ status }) {
 }
 export function Pill({ text, color = "var(--accent)" }) {
   return html`<span class="pill" style=${`--c:${color}`}>${text}</span>`;
+}
+/** Herstellername in Herstellerfarbe (kein Logo). Unbekannte Hersteller bleiben neutral. */
+export function Maker({ plant }) {
+  const hex = brandHex(plant.manufacturer, plant.kind);
+  if (hex === null) return html`<span>${plant.manufacturer}</span>`;
+  return html`<span class="maker" style=${`--maker-dark:${css(readable(hex, true))};--maker-light:${css(readable(hex, false))}`}>${plant.manufacturer}</span>`;
 }
 export function Brand() {
   return html`<div class="brand"><span class="brand-mark"><${Icon} name="flame" size=${24} /></span><span class="brand-name">Wärme, Wasser,<br />Luft, Solar Plan</span></div>`;

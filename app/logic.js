@@ -166,17 +166,18 @@ export const PROTOCOLS = {
     "Heizkreispumpen und Armaturen – Funktion", "Anlagendruck / Druckhaltung", "Regelung, Fühler und Heizkurve", "Sicherheitseinrichtungen nach Herstellerunterlagen",
     "Filter / Schmutzfänger, sofern vorhanden", "Brenner und Verbrennung, sofern vorhanden", "Abgasweg / Kondensatablauf, sofern vorhanden", "Funktionsprüfung / Betriebszustand"],
     values: ["Anlagendruck (bar)", "Vorlauftemperatur (°C)", "Rücklauftemperatur (°C)", "Betriebsstunden (h)", "Brennerstarts / Zählerstand",
-      "Abgastemperatur (°C), sofern zutreffend", "CO (ppm), sofern zutreffend", "CO₂ (%), sofern zutreffend", "O₂ (%), sofern zutreffend"] },
+      "Abgastemperatur (°C), sofern zutreffend", "CO (ppm), sofern zutreffend", "CO₂ (%), sofern zutreffend", "O₂ (%), sofern zutreffend",
+      "MAG-Vordruck (bar)", "MAG-Kappenventil vorhanden (ja / nein)"] },
   heat_pump: { title: "Wartungsprotokoll Wärmepumpe", checks: ["Innen- / Außeneinheit – Sichtzustand", "Wärmequelle / Wärmeübertrager – Zustand",
     "Luftwege / Ventilator, sofern vorhanden", "Kondensatablauf / Abtauung, sofern vorhanden", "Hydraulische Anschlüsse – Dichtheit", "Anlagendruck / Heizkreispumpen",
     "Filter / Schmutzfänger", "Regelung / Sensorik / Fehlerspeicher", "Funktionsprüfung / Betriebszustand"],
     values: ["Anlagendruck (bar)", "Vorlauftemperatur (°C)", "Rücklauftemperatur (°C)", "Außentemperatur (°C)", "Betriebsstunden Verdichter (h)", "Verdichterstarts",
-      "Wärmemengenzähler (kWh)", "Stromzähler (kWh)"] },
+      "Wärmemengenzähler (kWh)", "Stromzähler (kWh)", "MAG-Vordruck (bar)", "MAG-Kappenventil vorhanden (ja / nein)"] },
   solar_thermal: { title: "Wartungsprotokoll Solarthermie", checks: ["Kollektoren / Befestigung – Sichtzustand", "Rohrleitungen / Anschlüsse – Sichtzustand und Dichtheit",
     "Dämmung / Fühlerleitungen", "Solarflüssigkeit – Zustand und Messwerte", "Solarkreisdruck / Druckhaltung", "Solarpumpe / Durchfluss", "Regelung / Temperaturfühler",
     "Sicherheitseinrichtungen nach Herstellerunterlagen", "Speicher / Wärmetauscher – Funktion"],
     values: ["Solarkreisdruck (bar)", "Kollektortemperatur (°C)", "Speichertemperatur (°C)", "Durchfluss (l/min)", "Frostschutztemperatur (°C)", "pH-Wert Solarflüssigkeit",
-      "Wärmeertrag / Zählerstand (kWh)"] },
+      "Wärmeertrag / Zählerstand (kWh)", "MAG-Vordruck (bar)", "MAG-Kappenventil vorhanden (ja / nein)"] },
   photovoltaic: { title: "Wartungsprotokoll Photovoltaik", checks: ["Module / Befestigung – Sichtzustand", "Leitungen / Anschlüsse – Sichtzustand",
     "Wechselrichter – Zustand / Betriebsanzeige", "Lüftungsöffnungen / Kühlung, sofern vorhanden", "Fehlerspeicher / Monitoring",
     "Schutz- und Sicherheitseinrichtungen laut Prüfgrundlage", "Ertrag / Betriebsverhalten"],
@@ -284,6 +285,7 @@ export function encodeProtocol(p) {
   return out;
 }
 
+export const hasPrices = (e) => (e.materials || []).some((m) => Number(m.price) > 0);
 export const materialTotal = (e) => (e.materials || []).reduce((s, m) => s + (Number(m.quantity) || 0) * (Number(m.price) || 0), 0);
 
 export function entryError(e) {
@@ -311,6 +313,84 @@ export function plantError(p) {
   if (!Number.isInteger(iv) || iv < 1 || iv > 120) return "Das Wartungsintervall muss zwischen 1 und 120 Monaten liegen.";
   if (!CATEGORIES[p.category]?.kinds.includes(p.kind)) return "Bitte einen gültigen Wartungsbereich und Anlagentyp auswählen.";
   if (p.last_maintenance && !isDay(p.last_maintenance)) return "Das Datum der letzten Wartung ist ungültig.";
+  if (p.mag_pressure != null && !(p.mag_pressure >= 0 && p.mag_pressure <= 20)) return "Der MAG-Vordruck muss eine Zahl zwischen 0 und 20 bar sein, z. B. 1,5.";
+  if ((p.object_name || "").length > 200) return "Der Objektname ist zu lang (max. 200 Zeichen).";
+  if ((p.control_notes || "").length > 4000) return "Die Beschreibung der Steuerung ist zu lang (max. 4000 Zeichen).";
+  return null;
+}
+
+// ---------- MAG ----------
+const MAG_KINDS = ["Solarthermie", "Trinkwasserstation"];
+export const usesMAG = (p) => p.category === "heating" || MAG_KINDS.includes(p.kind);
+export const showsMAG = (p) => usesMAG(p) || p.mag_pressure != null || p.mag_cap_valve != null;
+
+// ---------- Objekte (Haus / Wohnung), wie `PropertyGroups` der iOS-App ----------
+/** Später einzeln freischaltbar (In-App-Kauf); heute für alle frei. */
+export const PROPERTY_OVERVIEW_UNLOCKED = true;
+export const NO_PROPERTY = "Ohne Objekt";
+const normText = (t) => (t || "").toLowerCase().replaceAll("straße", "str").replaceAll("strasse", "str").split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
+const deCompare = (a, b) => a.localeCompare(b, "de", { numeric: true });
+export function propertyGroups(plants, origin = () => null) {
+  const owner = (p) => p.owner || "";
+  const namesAt = new Map();
+  for (const p of plants) {
+    const n = normText(p.object_name), a = normText(p.address);
+    if (!n || !a) continue;
+    const k = owner(p) + "|" + a;
+    if (!namesAt.has(k)) namesAt.set(k, new Set());
+    namesAt.get(k).add(n);
+  }
+  const groups = new Map();
+  for (const p of plants) {
+    const n = normText(p.object_name), a = normText(p.address);
+    const names = namesAt.get(owner(p) + "|" + a);
+    const id = n ? `${owner(p)}|n|${n}` : names?.size === 1 ? `${owner(p)}|n|${[...names][0]}` : `${owner(p)}|a|${a}`;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(p);
+  }
+  return [...groups].map(([id, list]) => {
+    const address = list.map((p) => p.address).find(Boolean) || "";
+    const title = list.map((p) => p.object_name).find(Boolean) || address || NO_PROPERTY;
+    const ranks = Object.keys(STATUS);
+    return { id, title, address: address === title ? "" : address, origin: origin(list[0]), plants: [...list].sort((x, y) => deCompare(x.name, y.name)),
+      status: list.map(plantStatus).sort((x, y) => ranks.indexOf(x) - ranks.indexOf(y))[0],
+      nextDue: list.map(nextDue).filter(Boolean).sort()[0] || null,
+      openDefects: list.reduce((s, p) => s + p.defects.filter(isOpenDefect).length, 0) };
+  }).sort((x, y) => (x.title === NO_PROPERTY) - (y.title === NO_PROPERTY) || deCompare(x.title, y.title));
+}
+export const propertyNames = (plants) => [...new Set(plants.map((p) => p.object_name).filter(Boolean))].sort(deCompare);
+
+// ---------- Notdienst ----------
+export const dutyStart = (d) => parseInstant(d.starts_at);
+export const dutyEnd = (d) => parseInstant(d.ends_at);
+export const dutyCurrent = (d, now = new Date()) => { const s = dutyStart(d), e = dutyEnd(d); return !!s && !!e && s <= now && now < e; };
+export const dutyPast = (d, now = new Date()) => (dutyEnd(d) || new Date(0)) <= now;
+/** Nächster Montag 8 Uhr (Berliner Zeit) für eine Woche. */
+export function suggestedDutyPeriod(now = new Date()) {
+  let day = today(now);
+  for (let i = 0; i < 8; i++) {
+    const at = berlinLocalToDate(day + "T08:00");
+    if (new Date(day + "T12:00:00Z").getUTCDay() === 1 && at > now) return { start: at, end: berlinLocalToDate(addDays(day, 7) + "T08:00") };
+    day = addDays(day, 1);
+  }
+  return { start: now, end: new Date(now.getTime() + 7 * 86400000) };
+}
+export function dutyError(d) {
+  if (!(d.name || "").trim()) return "Bitte angeben, wer Notdienst hat.";
+  if (d.name.length > 200 || (d.phone || "").length > 80) return "Name oder Telefonnummer ist zu lang.";
+  if ((d.notes || "").length > 1000) return "Der Hinweis ist zu lang (max. 1000 Zeichen).";
+  const s = dutyStart(d), e = dutyEnd(d);
+  if (!s || !e) return "Bitte Beginn und Ende angeben.";
+  if (e <= s) return "Das Ende muss nach dem Beginn liegen.";
+  if (e - s > 62 * 86400000) return "Ein Notdienst darf höchstens zwei Monate dauern.";
+  return null;
+}
+/** Hinweistext in den letzten 24 Stunden vor und während des Dienstes. */
+export function dutyReminder(d, userID, now = new Date()) {
+  const mine = d.member && d.member === userID, s = dutyStart(d);
+  if (!s) return null;
+  if (dutyCurrent(d, now)) return mine ? "Du hast gerade Notdienst" : null;
+  if (s > now && s - now <= 86400000) return mine ? "Dein Notdienst beginnt bald" : "Notdienst beginnt bald: " + d.name;
   return null;
 }
 

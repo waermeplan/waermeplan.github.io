@@ -1,5 +1,5 @@
 // Anlage im Detail: Stammdaten, Historie, Wartungseintrag mit Protokoll und Unterschriften, Mängel, Termine, Einsatz, Fotos, QR-Code, Bericht.
-import { html, useState, useEffect, useRef, useStore, Icon, CategoryIcon, StatusBadge, Pill, Empty, Info, Card, Modal, Text, Area, Select, Check,
+import { html, useState, useEffect, useRef, useStore, Icon, CategoryIcon, StatusBadge, Pill, Maker, Empty, Info, Card, Modal, Text, Area, Select, Check,
   Segmented, attempt, confirmDialog, showError, toast, navigate, downloadFile, Link, PageHead } from "./ui.js";
 import * as L from "./logic.js";
 import * as D from "./data.js";
@@ -57,7 +57,7 @@ function ProtocolSummary({ p }) {
     ${sigs.length > 0 && html`<small class="muted"><${Icon} name="signature" size=${13} /> ${sigs.join(" und ")} unterschrieben</small>`}
   </div>`;
 }
-function EntryRow({ entry: e, photos, onOpen, onReport, onDelete }) {
+function EntryRow({ entry: e, photos, showPrices, onOpen, onReport, onDelete }) {
   return html`<div class="entry">
     <div class="entry-head"><strong>${e.type}</strong><span class="muted">${L.fmtDay(e.date)}</span>
       <span class="grow"></span>
@@ -70,7 +70,7 @@ function EntryRow({ entry: e, photos, onOpen, onReport, onDelete }) {
     ${e.work && html`<p class="entry-work">${e.work}</p>`}
     ${e.part && html`<small>Teil: ${e.part}${[e.part_number && "Nr. " + e.part_number, e.part_manufacturer].filter(Boolean).length ? ` (${[e.part_number && "Nr. " + e.part_number, e.part_manufacturer].filter(Boolean).join(", ")})` : ""}</small>`}
     ${e.protocol && html`<${ProtocolSummary} p=${e.protocol} />`}
-    ${(e.work_hours > 0 || e.travel_km > 0 || e.materials?.length > 0) && html`<small class="muted">${L.num(e.work_hours)} Std. · ${L.num(e.travel_km)} km · ${e.materials?.length || 0} Materialpositionen${e.materials?.length ? ` (${L.euro(L.materialTotal(e))})` : ""}</small>`}
+    ${(e.work_hours > 0 || e.travel_km > 0 || e.materials?.length > 0) && html`<small class="muted">${L.num(e.work_hours)} Std. · ${L.num(e.travel_km)} km · ${e.materials?.length || 0} Materialpositionen${showPrices && L.hasPrices(e) ? ` (${L.euro(L.materialTotal(e))})` : ""}</small>`}
     ${e.checklist?.length > 0 && html`<small class="accent">Checkliste: ${e.checklist.filter((c) => c.done).length} von ${e.checklist.length} erledigt</small>
       <ul class="done-list">${e.checklist.filter((c) => c.done).map((c) => html`<li><${Icon} name="check" size=${12} /> ${c.label}</li>`)}</ul>`}
     ${photos.length > 0 && html`<small class="muted"><${Icon} name="image" size=${12} /> ${photos.length} Fotos</small>`}
@@ -110,7 +110,7 @@ export function PlantDetail({ id }) {
   };
 
   return html`
-    <${PageHead} title=${plant.name} sub=${`${L.CATEGORIES[plant.category].label} · ${plant.kind}`} back=${{ to: "/anlagen", label: "Anlagen" }}>
+    <${PageHead} title=${plant.name} sub=${html`<${Maker} plant=${plant} /> ${plant.model} · ${L.CATEGORIES[plant.category].label} · ${plant.kind}`} back=${{ to: "/anlagen", label: "Anlagen" }}>
       ${!shared && html`<button class="btn ghost" onClick=${() => setModal({ kind: "plant" })}><${Icon} name="edit" /> Bearbeiten</button>`}
       <button class="btn ghost" onClick=${() => setModal({ kind: "qr" })}><${Icon} name="qr" /> QR-Code</button>
       <button class="btn primary" onClick=${newEntry}><${Icon} name="edit" /> Arbeiten dokumentieren</button>
@@ -136,8 +136,8 @@ export function PlantDetail({ id }) {
         <${Card} title=${`Historie · ${plant.maintenance_entries.length}`}>
           ${plant.maintenance_entries.length === 0 && html`<p class="muted pad">Noch keine Einträge. Über „Arbeiten dokumentieren“ hältst du Wartungen, Reparaturen und Prüfungen fest.</p>`}
           ${plant.maintenance_entries.map((e) => {
-            const mine = D.isMine(e.created_by, e.author_name);
-            return html`<${EntryRow} entry=${e} photos=${plant.photos.filter((x) => x.entry_id === e.id)}
+            const mine = D.canEditEntry(e, plant); // eigene und, als Firma, die der eigenen Monteure
+            return html`<${EntryRow} entry=${e} photos=${plant.photos.filter((x) => x.entry_id === e.id)} showPrices=${D.managesPrices(plant)}
               onOpen=${mine ? () => setModal({ kind: "entry", entry: clone(e), isNew: false }) : null}
               onReport=${() => openReport(plant, e)} onDelete=${!shared ? () => delEntry(e) : null} />`;
           })}
@@ -159,13 +159,17 @@ export function PlantDetail({ id }) {
             <${DefectRow} defect=${d} photoCount=${plant.photos.filter((x) => x.defect_id === d.id).length} /></button>
             ${d.status !== "erledigt" && html`<button class="icon-btn green" title="Als erledigt markieren" onClick=${() => attempt(null, () => D.saveDefect({ ...d, status: "erledigt" }))}><${Icon} name="check" /></button>`}</div>`)}</div>
         </${Card}>`}
+        <${ControlCard} plant=${plant} shared=${shared} onEdit=${() => setModal({ kind: "control" })} />
         <${Card} title="Anlagendaten">
           <div class="infos">
+            ${plant.object_name && html`<${Info} label="Haus / Wohnung" value=${plant.object_name} />`}
             <${Info} label="Anschrift / Standort" value=${plant.address} />
-            <${Info} label="Hersteller" value=${plant.manufacturer} />
+            <${Info} label="Hersteller" value=${plant.manufacturer && html`<${Maker} plant=${plant} />`} />
             <${Info} label="Modell" value=${plant.model} />
             <${Info} label="Seriennummer" value=${plant.serial} />
             <${Info} label="Einbaujahr" value=${plant.installed} />
+            ${L.showsMAG(plant) && html`<${Info} label="MAG-Vordruck" value=${plant.mag_pressure == null ? "" : L.num(plant.mag_pressure) + " bar"} />
+              <${Info} label="MAG-Kappenventil" value=${plant.mag_cap_valve == null ? "" : plant.mag_cap_valve ? "Ja" : "Nein"} />`}
             <${Info} label="Wartungsintervall" value=${`${plant.interval_months} Monate`} />
             <${Info} label="Letzte Wartung (vor App)" value=${plant.last_maintenance ? L.fmtDay(plant.last_maintenance) : ""} />
             <${Info} label="Quelle / Herstellerunterlage" value=${plant.source || "Noch nicht hinterlegt – Intervall prüfen"} />
@@ -179,19 +183,43 @@ export function PlantDetail({ id }) {
       </div>
     </div>
     ${modal?.kind === "plant" && html`<${PlantEditModal} plant=${plant} onClose=${close} />`}
+    ${modal?.kind === "control" && html`<${ControlModal} plant=${plant} onClose=${close} />`}
     ${modal?.kind === "qr" && html`<${QRModal} plant=${plant} onClose=${close} />`}
     ${modal?.kind === "entry" && html`<${EntryEditor} plant=${plant} initial=${modal.entry} isNew=${modal.isNew} restored=${modal.restored} onClose=${close} />`}
     ${modal?.kind === "defect" && html`<${DefectModal} plant=${plant} initial=${modal.defect} isNew=${modal.isNew} onClose=${close} />`}
     ${modal?.kind === "appt" && html`<${AppointmentModal} plant=${plant} appointment=${modal.appointment} onClose=${close} />`}
     ${modal?.kind === "job" && html`<${JobPlanModal} plant=${plant} onClose=${close} />`}`;
 }
+// ---------- Steuerung der Anlage ----------
+/** Eigentümer oder Hausverwaltung erklären die Steuerung; der Monteur kann Störungen vorab einschätzen. */
+function ControlCard({ plant, shared, onEdit }) {
+  const photos = D.galleryPhotos(plant, { code: "control" });
+  if (shared && !plant.control_notes && !photos.length) return null;
+  return html`<${Card} title="Steuerung der Anlage" actions=${!shared && html`<button class="btn ghost small" onClick=${onEdit}><${Icon} name="edit" /> ${plant.control_notes ? "Ändern" : "Beschreiben"}</button>`}
+    footer=${shared ? "Vom Betreiber beschrieben, damit du den Einsatz vorab planen kannst." : "Beschreibung und Bilder sieht auch deine Fachfirma. So kann sie eine Störung vorab einschätzen und den Einsatz planen."}>
+    ${plant.control_notes ? html`<p class="notes">${plant.control_notes}</p>` : html`<p class="muted pad">Erkläre kurz, wie die Anlage gesteuert wird: Regler, Bedienung, Anzeigen, Fehlermeldungen.</p>`}
+    <${Gallery} plant=${plant} gallery=${{ code: "control" }} photos=${photos} />
+  </${Card}>`;
+}
+function ControlModal({ plant, onClose }) {
+  const [text, setText] = useState(plant.control_notes || "");
+  const [busy, setBusy] = useState(false);
+  const save = () => attempt(setBusy, async () => { await D.savePlant({ ...plant, control_notes: text }); toast("Beschreibung gespeichert."); onClose(); });
+  return html`<${Modal} title="Steuerung beschreiben" busy=${busy} onClose=${onClose}
+    footer=${html`<button class="btn ghost" onClick=${onClose}>Abbrechen</button><button class="btn primary" disabled=${busy} onClick=${save}>Sichern</button>`}>
+    <${Area} label="Wie wird die Anlage gesteuert?" value=${text} onInput=${setText} rows=${8}
+      placeholder="z. B. Regler im Keller neben der Therme, Raumthermostat im Wohnzimmer. Bei Störung blinkt die rote Lampe, im Display steht F28."
+      hint="Bitte keine Passwörter oder Zugangscodes eintragen. Bilder fügst du danach direkt in der Anlage hinzu." />
+  </${Modal}>`;
+}
+
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 // ---------- Anlage anlegen / bearbeiten ----------
-export function PlantEditModal({ plant, category = "heating", onClose }) {
+export function PlantEditModal({ plant, category = "heating", objectName = "", address = "", onClose }) {
   const isNew = !plant;
   const [p, setP] = useState(() => plant ? clone({ ...plant, maintenance_entries: undefined, photos: undefined, defects: undefined, appointments: undefined })
-    : { id: L.uuid(), category, kind: L.CATEGORIES[category].kinds[0], name: "", address: "", manufacturer: "", model: "", serial: "", installed: "",
+    : { id: L.uuid(), category, kind: L.CATEGORIES[category].kinds[0], name: "", object_name: objectName, address, mag_pressure: null, mag_cap_valve: null, control_notes: "", manufacturer: "", model: "", serial: "", installed: "",
       interval_months: 12, source: "", last_maintenance: null, notes: "", job_status: "geplant", job_technician: "" });
   const [hasLast, setHasLast] = useState(!!p.last_maintenance);
   const [busy, setBusy] = useState(false);
@@ -209,6 +237,8 @@ export function PlantEditModal({ plant, category = "heating", onClose }) {
         onChange=${(c) => setP({ ...p, category: c, kind: L.CATEGORIES[c].kinds.includes(p.kind) ? p.kind : L.CATEGORIES[c].kinds[0] })} />
       <${Select} label="Anlagentyp" value=${p.kind} options=${L.CATEGORIES[p.category].kinds.map((k) => ({ v: k, label: k }))} onChange=${up("kind")} />
       <${Text} label="Bezeichnung" value=${p.name} onInput=${up("name")} required placeholder="z. B. Gastherme EG" />
+      <${Text} label="Haus / Wohnung (Objekt)" value=${p.object_name} onInput=${up("object_name")} list="property-names" placeholder="z. B. Haus Lindenstraße, Wohnung 3" />
+      <datalist id="property-names">${L.propertyNames(D.state.plants.filter((x) => !D.isShared(x))).map((n) => html`<option value=${n} />`)}</datalist>
       <${Text} label="Anschrift / Standort" value=${p.address} onInput=${up("address")} />
       <${Text} label="Hersteller" value=${p.manufacturer} onInput=${up("manufacturer")} required />
       <${Text} label="Modell" value=${p.model} onInput=${up("model")} required />
@@ -223,6 +253,13 @@ export function PlantEditModal({ plant, category = "heating", onClose }) {
       <div><${Check} label="Letzte Wartung vor der App bekannt" checked=${hasLast} onChange=${setHasLast} />
         ${hasLast && html`<${Text} label="Letzte Wartung" type="date" value=${p.last_maintenance || L.today()} onInput=${up("last_maintenance")} />`}</div>
     </div>
+    ${L.showsMAG(p) && html`<h3 class="section-title">Ausdehnungsgefäß (MAG)</h3>
+    <div class="grid2">
+      <${Text} label="Vordruck (bar)" value=${p.mag_pressure == null ? "" : String(p.mag_pressure).replace(".", ",")} onInput=${up("mag_pressure")} inputmode="decimal" placeholder="z. B. 1,5" />
+      <${Select} label="Kappenventil" value=${p.mag_cap_valve == null ? "" : p.mag_cap_valve ? "ja" : "nein"} onChange=${(v) => setP({ ...p, mag_cap_valve: v === "" ? null : v === "ja" })}
+        options=${[{ v: "", label: "Nicht erfasst" }, { v: "ja", label: "Ja" }, { v: "nein", label: "Nein" }]} />
+    </div>`}
+    <${Area} label="Steuerung" value=${p.control_notes} onInput=${up("control_notes")} rows=${3} placeholder="Regler, Bedienung, Besonderheiten kurz erklären …" />
     <${Area} label="Hinweise" value=${p.notes} onInput=${up("notes")} rows=${3} placeholder="Zugang, Besonderheiten, Ansprechpartner …" />
   </${Modal}>`;
 }
@@ -239,10 +276,11 @@ const draftKey = (plantID) => `entryDraft:${D.state.userID}:${plantID}`;
 function loadDraft(plantID) { try { return JSON.parse(localStorage.getItem(draftKey(plantID))); } catch { return null; } }
 const saveDraft = (e) => localStorage.setItem(draftKey(e.plant_id), JSON.stringify(e));
 const clearDraft = (plantID) => localStorage.removeItem(draftKey(plantID));
-/** Inhalt ohne Unterschriften: ändert er sich, werden Unterschriften ungültig. */
+/** Inhalt ohne Unterschriften und Preise (die ergänzt die Firma oft später): ändert er sich, werden Unterschriften ungültig. */
 function contentKey(e) {
   const c = clone(e);
   if (c.protocol) delete c.protocol.signatures;
+  for (const m of c.materials || []) delete m.price;
   return JSON.stringify(c);
 }
 
@@ -336,7 +374,7 @@ function EntryEditor({ plant, initial, isNew, restored, onClose }) {
       <${Text} label="Arbeitszeit (Std.)" type="number" step="0.25" min="0" max="24" value=${e.work_hours} onInput=${(v) => up("work_hours")(v === "" ? 0 : Number(v))} />
       <${Text} label="Anfahrt (km)" type="number" step="0.1" min="0" max="2000" value=${e.travel_km} onInput=${(v) => up("travel_km")(v === "" ? 0 : Number(v))} />
     </div>
-    <${MaterialTable} materials=${e.materials} onChange=${(m) => update({ ...e, materials: m })} />
+    <${MaterialTable} showPrices=${D.managesPrices(live)} materials=${e.materials} onChange=${(m) => update({ ...e, materials: m })} />
     ${L.showsPartFields(e.type) && html`<h3 class="section-title">Ersatzteil</h3><div class="grid3">
       <${Text} label="Getauschtes Teil" value=${e.part} onInput=${up("part")} />
       <${Text} label="Teilenummer" value=${e.part_number} onInput=${up("part_number")} />
@@ -349,24 +387,25 @@ function EntryEditor({ plant, initial, isNew, restored, onClose }) {
   </${Modal}>`;
 }
 
-function MaterialTable({ materials, onChange }) {
+function MaterialTable({ materials, onChange, showPrices }) {
   const set = (i, k, v) => onChange(materials.map((m, j) => (j === i ? { ...m, [k]: v } : m)));
   const total = L.materialTotal({ materials });
   return html`<div class="block">
     <table class="table compact">
-      <thead><tr><th>Material</th><th class="num">Menge</th><th>Einheit</th><th class="num">Einzelpreis €</th><th class="num">Gesamt</th><th></th></tr></thead>
+      <thead><tr><th>Material</th><th class="num">Menge</th><th>Einheit</th>${showPrices && html`<th class="num">Einzelpreis €</th><th class="num">Gesamt</th>`}<th></th></tr></thead>
       <tbody>${materials.map((m, i) => html`<tr>
         <td><input value=${m.name} placeholder="Material" onInput=${(e) => set(i, "name", e.target.value)} /></td>
         <td class="num"><input type="number" step="0.01" min="0" value=${m.quantity} onInput=${(e) => set(i, "quantity", e.target.value === "" ? 0 : Number(e.target.value))} /></td>
         <td><input value=${m.unit} onInput=${(e) => set(i, "unit", e.target.value)} /></td>
-        <td class="num"><input type="number" step="0.01" min="0" value=${m.price} onInput=${(e) => set(i, "price", e.target.value === "" ? 0 : Number(e.target.value))} /></td>
-        <td class="num">${L.euro((Number(m.quantity) || 0) * (Number(m.price) || 0))}</td>
+        ${showPrices && html`<td class="num"><input type="number" step="0.01" min="0" value=${m.price} onInput=${(e) => set(i, "price", e.target.value === "" ? 0 : Number(e.target.value))} /></td>
+        <td class="num">${L.euro((Number(m.quantity) || 0) * (Number(m.price) || 0))}</td>`}
         <td><button class="icon-btn danger-text" title="Position entfernen" onClick=${() => onChange(materials.filter((_, j) => j !== i))}><${Icon} name="x" /></button></td>
       </tr>`)}
       ${materials.length === 0 && html`<tr><td colspan="6" class="muted">Kein Material erfasst.</td></tr>`}</tbody>
-      ${materials.length > 0 && html`<tfoot><tr><td colspan="4">Materialsumme</td><td class="num">${L.euro(total)}</td><td></td></tr></tfoot>`}
+      ${showPrices && materials.length > 0 && html`<tfoot><tr><td colspan="4">Materialsumme</td><td class="num">${L.euro(total)}</td><td></td></tr></tfoot>`}
     </table>
     <button class="btn ghost small" disabled=${materials.length >= 50} onClick=${() => onChange([...materials, { id: L.uuid(), name: "", quantity: 1, unit: "Stk.", price: 0 }])}><${Icon} name="plus" /> Materialposition hinzufügen</button>
+    ${!showPrices && html`<p class="muted small">Nur Material und Menge eintragen. Preise ergänzt deine Firma.</p>`}
   </div>`;
 }
 
@@ -698,5 +737,5 @@ export function openReport(plant, entry) {
   if (!w) return showError("Bitte Pop-ups für diese Seite erlauben, um den Wartungsbericht zu öffnen.");
   const profile = D.activeProfile();
   const isOwnBusiness = D.activeMode() === "business";
-  renderReport(w, { plant, entry, profile, logoURL: isOwnBusiness ? D.state.logoURL : null });
+  renderReport(w, { plant, entry, profile, logoURL: isOwnBusiness ? D.state.logoURL : null, showPrices: D.managesPrices(plant) });
 }

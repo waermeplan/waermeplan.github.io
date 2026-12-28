@@ -94,7 +94,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .empty-icon { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 18px; background: var(--brand); color: #fff; }
 .info { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--stroke); font-size: 14px; }
 .info:last-child { border-bottom: 0; }
-.info span { color: var(--muted); }
+/* Herstellerfarbe: ui.js liefert je eine lesbare Fassung für dunklen und hellen Grund. */
+.maker { font-weight: 600; color: var(--maker-dark); }
+[data-theme="light"] .maker { color: var(--maker-light); }
+@media (prefers-color-scheme: light) { [data-theme="system"] .maker { color: var(--maker-light); } }
+.info > span { color: var(--muted); }
 .info strong { font-weight: 500; text-align: right; white-space: pre-line; }
 .infos { margin-bottom: 4px; }
 .notes { white-space: pre-line; background: var(--field); border-radius: 12px; padding: 10px 12px; margin-top: 10px; }

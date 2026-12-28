@@ -14,7 +14,7 @@ export const state = {
   phase: "launching", // launching | signedOut | needsProfile | ready
   email: null, userID: null, registration: null,
   account: { activeMode: null, profiles: {} },
-  plants: [], contracts: [], team: [], notes: [],
+  plants: [], contracts: [], team: [], notes: [], duties: [],
   loading: false, logoURL: null, needsNewPassword: false,
 };
 export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
@@ -101,7 +101,7 @@ function resetState() {
   if (state.logoURL) URL.revokeObjectURL(state.logoURL);
   photoURLs.clear();
   set({ phase: "signedOut", email: null, userID: null, registration: null, account: { activeMode: null, profiles: {} },
-    plants: [], contracts: [], team: [], notes: [], logoURL: null, needsNewPassword: false });
+    plants: [], contracts: [], team: [], notes: [], duties: [], logoURL: null, needsNewPassword: false });
 }
 export async function signOut() {
   await sb.auth.signOut().catch(() => {});
@@ -142,7 +142,7 @@ export async function switchMode(mode) {
   if (!state.account.profiles[mode]) throw new Error("Für diese Zugangsart gibt es noch kein Profil.");
   unwrap(await sb.from("accounts").upsert({ user_id: state.userID, active_mode: mode }, { onConflict: "user_id" }));
   state.account = { ...state.account, activeMode: mode };
-  set({ phase: "ready", plants: [], contracts: [], team: [], notes: [] });
+  set({ phase: "ready", plants: [], contracts: [], team: [], notes: [], duties: [] });
   await Promise.all([reloadPlants(), loadLogo()]);
 }
 
@@ -175,15 +175,18 @@ export async function reloadPlants() {
 }
 export async function reloadCollaboration() {
   const mode = activeMode();
-  const [c, t, n] = await Promise.all([
+  const since = L.isoInstant(new Date(Date.now() - 183 * 86400000));
+  const [c, t, n, d] = await Promise.all([
     sb.from("contracts").select("*, contract_plants(plant_id)").order("created_at", { ascending: false }),
     sb.from("team_members").select().neq("status", "removed").order("created_at"),
     mode === "business" ? sb.from("technician_notes").select().order("created_at", { ascending: false }) : Promise.resolve({ data: [] }),
+    mode === "business" ? sb.from("emergency_duties").select().gte("ends_at", since).order("starts_at") : Promise.resolve({ data: [] }),
   ]);
   if (activeMode() !== mode) return;
   if (!c.error) state.contracts = c.data.map((x) => ({ ...x, plant_ids: (x.contract_plants || []).map((r) => r.plant_id), events: x.events || [] }));
   if (!t.error) state.team = t.data;
   if (!n.error) state.notes = n.data || [];
+  if (!d.error) state.duties = d.data || [];
   emit();
 }
 
@@ -205,6 +208,14 @@ export function sharedLabel(plant) {
   if (t) return "Firma: " + t.company_name;
   return "Freigegebene Anlage";
 }
+/** Materialpreise trägt nur ein, wem die Anlage gehört, oder die Fachfirma selbst; Monteure nicht. */
+export const managesPrices = (plant) => !isShared(plant) || (!!state.userID && activeContract(plant.id)?.contractor === state.userID);
+/** Eigene Einträge und, als Firma, die Einträge der eigenen Monteure (z. B. um Preise zu ergänzen). */
+export function canEditEntry(entry, plant) {
+  if (isMine(entry.created_by, entry.author_name)) return true;
+  return activeMode() === "business" && managesPrices(plant) && !!entry.created_by && activeTeamMembers().some((m) => m.member === entry.created_by);
+}
+export const propertyGroups = () => L.propertyGroups(state.plants, sharedLabel);
 export const activeTeamMembers = () => state.team.filter((m) => m.company === state.userID && m.status === "active" && m.member);
 export const myTeams = () => state.team.filter((m) => m.member === state.userID && m.status === "active");
 export function allAppointments() {
@@ -217,17 +228,20 @@ export function proposalsAwaitingMe() {
 }
 
 const PLANT_FIELDS = ["id", "scope", "category", "kind", "name", "address", "manufacturer", "model", "serial", "installed", "interval_months", "source",
-  "last_maintenance", "notes", "job_date", "job_technician", "job_status", "job_member", "owner"];
+  "last_maintenance", "notes", "object_name", "mag_pressure", "mag_cap_valve", "control_notes", "job_date", "job_technician", "job_status", "job_member", "owner"];
 export async function savePlant(plant) {
   const mode = activeMode();
   if (!mode) throw new Error("Bitte zuerst ein Profil einrichten.");
   const p = {};
   for (const k of PLANT_FIELDS) if (plant[k] !== undefined) p[k] = plant[k];
-  for (const k of ["name", "address", "manufacturer", "model", "serial", "installed", "source", "notes"]) p[k] = (p[k] || "").trim();
+  for (const k of ["name", "address", "manufacturer", "model", "serial", "installed", "source", "notes", "object_name", "control_notes"]) p[k] = (p[k] || "").trim();
   p.scope = mode;
   p.category = L.resolveCategory(p.category, p.kind);
   p.interval_months = Number(p.interval_months);
   if (!p.last_maintenance) p.last_maintenance = null;
+  const mag = String(p.mag_pressure ?? "").trim().replace(",", ".");
+  p.mag_pressure = mag === "" ? null : Number(mag);
+  p.mag_cap_valve = p.mag_cap_valve ?? null;
   if (!p.owner) delete p.owner;
   const msg = L.plantError(p);
   if (msg) throw new Error(msg);
@@ -275,6 +289,28 @@ export async function saveJobPlan(plantID, date, technician, member, status) {
   if (date && !L.isDay(date)) throw new Error("Das Einsatzdatum ist ungültig.");
   await rpc("job_plan_set", { p_plant: plantID, p_date: date || null, p_technician: name, p_member: member || null, p_status: status });
   await reloadPlants();
+}
+
+// ---------- Notdienst ----------
+export const canEditDuty = (d) => !d.company || d.company === state.userID;
+export function newDuty() {
+  const last = state.duties.filter(canEditDuty).map(L.dutyEnd).filter(Boolean).sort((a, b) => b - a)[0];
+  const { start, end } = last && last > new Date() ? { start: last, end: new Date(last.getTime() + 7 * 86400000) } : L.suggestedDutyPeriod();
+  const first = activeTeamMembers()[0];
+  return { id: L.uuid(), company: state.userID, member: first?.member || null, name: first?.name || "", phone: "", starts_at: L.isoInstant(start), ends_at: L.isoInstant(end), notes: "" };
+}
+export async function saveDuty(duty) {
+  const d = { id: duty.id, company: state.userID, member: duty.member || null, name: (duty.name || "").trim(), phone: (duty.phone || "").trim(),
+    starts_at: duty.starts_at, ends_at: duty.ends_at, notes: (duty.notes || "").trim() };
+  const msg = L.dutyError(d);
+  if (msg) throw new Error(msg);
+  if (!canEditDuty(duty)) throw new Error("Diesen Notdienst kann nur die Firma ändern.");
+  unwrap(await sb.from("emergency_duties").upsert(d, { onConflict: "id" }));
+  await reloadCollaboration();
+}
+export async function deleteDuty(duty) {
+  unwrap(await sb.from("emergency_duties").delete().eq("id", duty.id));
+  await reloadCollaboration();
 }
 
 // ---------- Mängel ----------

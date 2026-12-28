@@ -1,10 +1,12 @@
 // Einstieg der Web-App: Anmeldung, Layout mit Seitenleiste, Übersicht, Anlagenliste, Planung und Profil.
-import { html, render, useState, useEffect, useStore, Icon, CategoryIcon, StatusBadge, Pill, Brand, Empty, Info, Card, Modal,
+import { html, render, useState, useEffect, useStore, Icon, CategoryIcon, StatusBadge, Pill, Maker, Brand, Empty, Info, Card, Modal,
   Text, Area, Check, Segmented, attempt, confirmDialog, showError, toast, navigate, useRoute, Link, PageHead } from "./ui.js";
 import * as L from "./logic.js";
 import * as D from "./data.js";
 import { SITE_URL } from "./config.js";
 import { PlantDetail, PlantEditModal, AppointmentRow, DefectRow, JobRow } from "./plant.js";
+import { PropertyCard, PropertyList, PropertyDetail } from "./property.js";
+import { DutyPage, DutyBanner } from "./duty.js";
 import { ContractsPage, ContractDetail, TeamPage, TechnicianNotesCard } from "./collab.js";
 
 // ---------- Darstellung ----------
@@ -144,12 +146,14 @@ function Sidebar({ route }) {
   const items = [
     { to: "/", icon: "grid", label: "Übersicht" },
     { to: "/anlagen", icon: "list", label: "Anlagen", badge: s.plants.length || null },
+    ...(L.PROPERTY_OVERVIEW_UNLOCKED ? [{ to: "/objekte", icon: "building", label: "Objekte" }] : []),
     { to: "/planung", icon: "calendar", label: L.planningTitle(mode), badge: proposals || null, hot: proposals > 0 },
     { to: "/vertraege", icon: "doc", label: "Wartungsverträge", badge: activeContracts || null },
+    ...(mode === "business" ? [{ to: "/notdienst", icon: "phone", label: "Notdienst" }] : []),
     ...(mode === "business" ? [{ to: "/team", icon: "users", label: "Team und Monteure" }] : []),
     { to: "/profil", icon: "user", label: "Profil" },
   ];
-  const isActive = (to) => (to === "/" ? route === "/" : route === to || route.startsWith(to + "/") || (to === "/anlagen" && route.startsWith("/anlage/")) || (to === "/vertraege" && route.startsWith("/vertrag/")));
+  const isActive = (to) => (to === "/" ? route === "/" : route === to || route.startsWith(to + "/") || (to === "/anlagen" && route.startsWith("/anlage/")) || (to === "/objekte" && route.startsWith("/objekt/")) || (to === "/vertraege" && route.startsWith("/vertrag/")));
   return html`<aside class="sidebar">
     <${Brand} />
     <div class="side-profile">
@@ -173,6 +177,9 @@ function Shell() {
   if (route === "/") page = html`<${Dashboard} />`;
   else if (seg === "anlagen") page = html`<${PlantList} category=${new URLSearchParams(route.split("?")[1] || "").get("bereich")} />`;
   else if (seg === "anlage") page = html`<${PlantDetail} id=${id} />`;
+  else if (seg === "objekte" && L.PROPERTY_OVERVIEW_UNLOCKED) page = html`<${PropertyList} />`;
+  else if (seg === "objekt" && L.PROPERTY_OVERVIEW_UNLOCKED) page = html`<${PropertyDetail} id=${decodeURIComponent(id || "")} />`;
+  else if (seg === "notdienst" && D.activeMode() === "business") page = html`<${DutyPage} />`;
   else if (seg === "planung") page = html`<${Planning} />`;
   else if (seg === "vertraege") page = html`<${ContractsPage} />`;
   else if (seg === "vertrag") page = html`<${ContractDetail} id=${id} />`;
@@ -218,7 +225,7 @@ export function PlantTable({ plants, limit, empty }) {
         <td><div class="cell-main"><${CategoryIcon} category=${p.category} size=${34} /><div><a href=${"#/anlage/" + p.id} onClick=${(e) => e.stopPropagation()}><strong>${p.name}</strong></a>
           <small>${L.CATEGORIES[p.category].short} · ${p.kind}</small>${label && html`<small class="accent"><${Icon} name="users" size=${12} /> ${label}</small>`}</div></div></td>
         <td>${p.address || html`<span class="muted">–</span>`}</td>
-        <td>${p.manufacturer} ${p.model}${p.serial && html`<small>SN ${p.serial}</small>`}</td>
+        <td><${Maker} plant=${p} /> ${p.model}${p.serial && html`<small>SN ${p.serial}</small>`}</td>
         <td>${L.fmtDay(due)}</td>
         <td><${StatusBadge} status=${L.dueStatus(due)} />${p.defects.filter(L.isOpenDefect).length > 0 && L.usesJobPlanning(D.activeMode()) && html` <${Pill} text=${p.defects.filter(L.isOpenDefect).length + " Mängel"} color="var(--red)" />`}</td>
       </tr>`;
@@ -241,7 +248,7 @@ function Dashboard() {
       ${mode === "business" && s.logoURL && html`<img class="hero-logo" src=${s.logoURL} alt="Firmenlogo" />`}
       <button class="btn white" onClick=${() => setNewPlant(true)}><${Icon} name="plus" /> Anlage anlegen</button>
     </div>
-    ${mode === "business" && html`<${TechnicianNotesCard} />`}
+    ${mode === "business" && html`<${TechnicianNotesCard} /><${DutyBanner} />`}
     <${ProposalsCard} />
     <${ReminderNotice} />
     <div class="stats">
@@ -252,6 +259,7 @@ function Dashboard() {
       ${L.usesJobPlanning(mode) && html`<${StatTile} title="Offene Mängel" value=${openDefects} color="var(--pink)" icon="message" to="/planung" />`}
       <${StatTile} title="Termine 7 Tage" value=${upcomingWeek} color="var(--accent)" icon="calendar" to="/planung" />
     </div>
+    ${L.PROPERTY_OVERVIEW_UNLOCKED && html`<${PropertyCard} />`}
     <div class="dash-grid">
       <${Card} title="Nächste Wartungen" actions=${html`<${Link} to="/anlagen" cls="btn ghost small">Alle Anlagen</${Link}>`}>
         <${PlantTable} plants=${L.sortByDue(s.plants)} limit=${10} empty=${html`<${Empty} title="Deine erste Anlage anlegen" text="Hersteller, Modell und Wartungsintervall eintragen, dann behält WärmePlan die Termine im Blick.">
@@ -276,7 +284,7 @@ function PlantList({ category: initialCategory }) {
   const filtered = L.sortByDue(s.plants.filter((p) => {
     if (category && p.category !== category) return false;
     if (!q) return true;
-    const fields = [p.name, p.address, p.manufacturer, p.model, p.serial, p.kind, L.CATEGORIES[p.category].label, p.job_technician,
+    const fields = [p.name, p.object_name, p.address, p.manufacturer, p.model, p.serial, p.kind, L.CATEGORIES[p.category].label, p.job_technician,
       ...p.maintenance_entries.flatMap((e) => [e.part, e.part_number, e.part_manufacturer, e.work]), ...p.defects.flatMap((d) => [d.title, d.details, d.responsible])];
     return fields.some((f) => (f || "").toLowerCase().includes(q));
   }));
